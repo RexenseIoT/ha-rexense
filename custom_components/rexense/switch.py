@@ -5,13 +5,13 @@ from typing import Any, override
 from aiorexense import Endpoint, RexenseError, RexenseGateway
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import RexenseConfigEntry
 from .const import DOMAIN, MANUFACTURER
+from .runtime import RexenseConfigEntry
 
 PARALLEL_UPDATES = 0
 
@@ -23,14 +23,29 @@ async def async_setup_entry(
 ) -> None:
     """Set up switches with confirmed writable on/off capabilities."""
     gateway = entry.runtime_data.gateway
-    async_add_entities(
-        RexenseSwitch(gateway, endpoint, entry.runtime_data.gateway_device_id)
-        for endpoint in gateway.endpoints.values()
-        if endpoint.dev_type == "switch"
-        and endpoint.confirmed
-        and endpoint.writable("on")
-        and endpoint.members("properties")["on"]["type"] == "bool"
-    )
+    known: set[str] = set()
+
+    @callback
+    def async_add_new_switches() -> None:
+        """Discover newly paired switches after an SDK inventory update."""
+        new = [
+            endpoint
+            for endpoint in gateway.endpoints.values()
+            if endpoint.addr not in known
+            and endpoint.dev_type == "switch"
+            and endpoint.confirmed
+            and endpoint.writable("on")
+            and endpoint.members("properties")["on"]["type"] == "bool"
+        ]
+        if new:
+            known.update(endpoint.addr for endpoint in new)
+            async_add_entities(
+                RexenseSwitch(gateway, endpoint, entry.runtime_data.gateway_device_id)
+                for endpoint in new
+            )
+
+    entry.async_on_unload(gateway.subscribe(async_add_new_switches))
+    async_add_new_switches()
 
 
 class RexenseSwitch(SwitchEntity):

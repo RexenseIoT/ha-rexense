@@ -1,7 +1,5 @@
 """The Rexense integration."""
 
-from dataclasses import dataclass
-
 from aiorexense import (
     RexenseAuthenticationError,
     RexenseError,
@@ -9,7 +7,6 @@ from aiorexense import (
     UnsupportedTaxonomyError,
 )
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
@@ -25,23 +22,24 @@ from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
 )
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, MANUFACTURER
+from .management import gateway_web_url
+from .panel import async_register_panel
+from .runtime import RexenseConfigEntry, RexenseData
 
 PLATFORMS = [Platform.SWITCH]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
-@dataclass
-class RexenseData:
-    """Runtime connection and Home Assistant gateway registration."""
-
-    gateway: RexenseGateway
-    gateway_device_id: str
-
-
-type RexenseConfigEntry = ConfigEntry[RexenseData]
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register one management panel shared by all configured gateways."""
+    await async_register_panel(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: RexenseConfigEntry) -> None:
@@ -76,18 +74,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: RexenseConfigEntry) -> N
             name=f"Rexense {system.get('model', 'gateway')}",
             manufacturer=MANUFACTURER,
             model=system.get("model"),
+            hw_version=system.get("hw_version"),
             sw_version=system.get("sw_version"),
             serial_number=system.get("sn"),
+            configuration_url=gateway_web_url(entry),
         )
-        entry.runtime_data = RexenseData(gateway, device.id)
+        entry.runtime_data = RexenseData(hass, entry, gateway, device.id)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        entry.runtime_data.metadata_sync.async_start()
     except BaseException:
         await gateway.async_stop()
         raise
 
     async def async_stop(event: Event) -> None:
         """Close the connection before Home Assistant closes its shared session."""
-        await gateway.async_stop()
+        await entry.runtime_data.async_stop()
 
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_stop)
@@ -97,4 +98,4 @@ async def async_setup_entry(hass: HomeAssistant, entry: RexenseConfigEntry) -> N
 async def async_unload_entry(hass: HomeAssistant, entry: RexenseConfigEntry) -> None:
     """Unload the switches and close the gateway connection."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    await entry.runtime_data.gateway.async_stop()
+    await entry.runtime_data.async_stop()

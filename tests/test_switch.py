@@ -3,13 +3,13 @@
 from copy import deepcopy
 from unittest.mock import MagicMock
 
+import pytest
 from aiorexense import (
     Endpoint,
     RexenseAuthenticationError,
     RexenseCommandError,
     RexenseConnectionError,
 )
-import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
@@ -25,7 +25,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .conftest import ADDRESS, MAC
+from .conftest import ADDRESS, MAC, notify_gateway
 
 ENTITY_ID = "switch.tl0001_switch_1"
 
@@ -77,7 +77,7 @@ async def test_push_state(
     endpoint = deepcopy(mock_gateway.endpoints[ADDRESS])
     endpoint.properties = {"on": value}
     mock_gateway.endpoints = {ADDRESS: endpoint}
-    mock_gateway.subscribe.call_args.args[0]()
+    notify_gateway(mock_gateway)
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == state
 
@@ -87,22 +87,21 @@ async def test_connection_and_endpoint_availability(
     hass: HomeAssistant, mock_gateway: MagicMock
 ) -> None:
     """Make the entity unavailable during gateway or endpoint outages."""
-    callback = mock_gateway.subscribe.call_args.args[0]
     mock_gateway.connected = False
-    callback()
+    notify_gateway(mock_gateway)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     mock_gateway.connected = True
     mock_gateway.endpoints[ADDRESS].state = "offline"
-    callback()
+    notify_gateway(mock_gateway)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     mock_gateway.endpoints[ADDRESS].state = "online"
-    callback()
+    notify_gateway(mock_gateway)
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
     mock_gateway.endpoints.clear()
-    callback()
+    notify_gateway(mock_gateway)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
@@ -156,7 +155,9 @@ async def test_unsupported_endpoints(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert not hass.states.async_entity_ids("switch")
-    mock_gateway.subscribe.assert_not_called()
+    notify_gateway(mock_gateway)
+    await hass.async_block_till_done()
+    assert not hass.states.async_entity_ids("switch")
 
 
 async def test_endpoint_alias(

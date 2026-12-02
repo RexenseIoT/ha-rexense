@@ -1,6 +1,9 @@
 {
   "domain": "rexense",
   "name": "Rexense",
+  "after_dependencies": [
+    "panel_custom"
+  ],
   "categories": [
     "hubs_protocols.smart_home_hubs"
   ],
@@ -8,6 +11,10 @@
     "@GorgeOu"
   ],
   "config_flow": true,
+  "dependencies": [
+    "http",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/RexenseIoT/ha-rexense#readme",
   "integration_type": "hub",
   "iot_class": "local_push",
@@ -18,5 +25,5 @@
   "requirements": [
     "aiorexense==0.2.1"
   ],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

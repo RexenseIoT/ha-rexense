@@ -1,11 +1,12 @@
 """Fixtures at the public aiorexense boundary."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import Callable, Generator
 from copy import deepcopy
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 
-from aiorexense import Endpoint
 import pytest
+from aiorexense import Endpoint, RexenseClient
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.rexense.const import DOMAIN
@@ -73,14 +74,22 @@ def endpoint() -> Endpoint:
 @pytest.fixture
 def mock_gateway(endpoint: Endpoint) -> Generator[MagicMock]:
     """Mock the library's public gateway and push subscription."""
-    with patch(
-        "custom_components.rexense.RexenseGateway", autospec=True
-    ) as factory:
+    with patch("custom_components.rexense.RexenseGateway", autospec=True) as factory:
         gateway = factory.return_value
         gateway.connected = True
         gateway.unique_id = GATEWAY_ID
         gateway.gateway = deepcopy(INFO)
         gateway.endpoints = {ADDRESS: endpoint}
+        gateway.nodes = {MAC: {**endpoint.node, "state": "online"}}
+        gateway.inventory_lock = asyncio.Lock()
+        gateway.client = create_autospec(RexenseClient, instance=True)
+        gateway.listeners = []
+
+        def subscribe(listener: Callable[[], None]) -> Callable[[], None]:
+            gateway.listeners.append(listener)
+            return lambda: gateway.listeners.remove(listener)
+
+        gateway.subscribe.side_effect = subscribe
         yield gateway
 
 
@@ -90,3 +99,9 @@ def mock_config_entry() -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN, title="Rexense RG5100", unique_id=GATEWAY_ID, data=CONNECTION
     )
+
+
+def notify_gateway(gateway: MagicMock) -> None:
+    """Dispatch a snapshot to every subscribed platform and management listener."""
+    for listener in tuple(gateway.listeners):
+        listener()

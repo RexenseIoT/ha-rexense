@@ -2,20 +2,21 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 from aiorexense import (
     RexenseAuthenticationError,
     RexenseConnectionError,
     RexenseError,
     UnsupportedTaxonomyError,
 )
-import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.rexense.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_ON
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .conftest import ADDRESS, GATEWAY_ID, MAC
 
@@ -58,7 +59,7 @@ async def test_setup_and_unload(
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     mock_gateway.async_stop.assert_awaited_once()
-    mock_gateway.subscribe.return_value.assert_called_once()
+    assert not mock_gateway.listeners
 
 
 @pytest.mark.parametrize(
@@ -132,10 +133,11 @@ async def test_reload_retains_entity_identity(
     entity = entity_registry.async_get(ENTITY_ID)
     assert entity is not None
 
+    listeners = set(mock_gateway.listeners)
     assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert entity_registry.async_get(ENTITY_ID).id == entity.id
     assert mock_gateway.async_start.await_count == 2
     mock_gateway.async_stop.assert_awaited_once()
-    mock_gateway.subscribe.return_value.assert_called_once()
-    assert mock_gateway.subscribe.call_count == 2
+    assert len(mock_gateway.listeners) == len(listeners)
+    assert listeners.isdisjoint(mock_gateway.listeners)
