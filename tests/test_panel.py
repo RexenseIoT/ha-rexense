@@ -1,23 +1,82 @@
 """Exercise the sidebar panel through Home Assistant's HTTP and WebSocket APIs."""
 
+import asyncio
+from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock, call
 
 import pytest
 from aiorexense import RexenseAuthenticationError, RexenseConnectionError
-from pytest_homeassistant.common import MockConfigEntry, MockUser
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockUser,
+    async_fire_time_changed,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.frontend import DATA_PANELS
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
-from .conftest import ADDRESS, MAC
+from .conftest import ADDRESS, GATEWAY_ID, MAC
 
 
 async def setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_offline_start_recovers_original_switch_and_notifies_open_panel(
+    hass: HomeAssistant,
+    mock_gateway: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep the panel open across HA's own retries, using a preexisting entity."""
+    mock_config_entry.add_to_hass(hass)
+    original = entity_registry.async_get_or_create(
+        "switch",
+        "rexense",
+        f"{GATEWAY_ID}_{ADDRESS}_on",
+        config_entry=mock_config_entry,
+        suggested_object_id="original_relay",
+    )
+    mock_gateway.async_start.side_effect = [
+        RexenseConnectionError(),
+        RexenseConnectionError(),
+        None,
+    ]
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    ws = await hass_ws_client(hass)
+    await ws.send_json_auto_id({"type": "rexense/gateways/subscribe"})
+    assert (await ws.receive_json())["success"]
+    initial = (await ws.receive_json())["event"]
+    assert [(g["entry_id"], g["state"]) for g in initial] == [
+        (mock_config_entry.entry_id, "setup_retry")
+    ]
+
+    for expected in (ConfigEntryState.SETUP_RETRY, ConfigEntryState.LOADED):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
+        async with asyncio.timeout(10):
+            while True:
+                event = (await ws.receive_json())["event"]
+                if any(
+                    g["entry_id"] == mock_config_entry.entry_id
+                    and g["state"] == expected.value
+                    for g in event
+                ):
+                    break
+        assert mock_config_entry.state is expected
+    await hass.async_block_till_done()
+    assert mock_gateway.async_start.await_count == 3
+    assert hass.states.get(original.entity_id).state == "on"
+    assert entity_registry.async_get(original.entity_id).id == original.id
 
 
 async def test_sidebar_and_assets(
@@ -56,6 +115,7 @@ async def test_sidebar_and_assets(
             "title": "Rexense RG5100",
             "web_url": "http://192.0.2.1:8090",
             "loaded": True,
+            "state": "loaded",
         }
     ]
     await ws.send_json_auto_id(
@@ -74,6 +134,7 @@ async def test_sidebar_and_assets(
     "payload",
     [
         {"type": "rexense/gateways"},
+        {"type": "rexense/gateways/subscribe"},
         {"type": "rexense/gateway", "entry_id": "protected"},
         {"type": "rexense/devices", "entry_id": "protected", "refresh": True},
         {

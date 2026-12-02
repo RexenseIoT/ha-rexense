@@ -54,6 +54,10 @@ class RexensePanel extends HTMLElement {
 
   set hass(value) {
     const languageChanged = this._hass?.language !== value.language;
+    if (this._hass && this._hass.connection !== value.connection) {
+      this._stopWatchingGateways();
+      this._generation += 1;
+    }
     this._hass = value;
     this._t = translator(value.language);
     this._initialize();
@@ -99,7 +103,7 @@ class RexensePanel extends HTMLElement {
 
   disconnectedCallback() {
     this._connected = false;
-    this._started = false;
+    this._stopWatchingGateways();
     this._generation += 1;
     window.clearInterval(this._timer);
     this._resizeObserver?.disconnect();
@@ -108,7 +112,33 @@ class RexensePanel extends HTMLElement {
   _initialize() {
     if (!this._connected || !this._hass || this._started) return;
     this._started = true;
-    this._loadGateways();
+    this._busy = true;
+    this._error = "";
+    this._render();
+    let initial = true;
+    const watch = this._hass.connection.subscribeMessage(
+      (gateways) => {
+        if (this._gatewayWatch !== watch) return;
+        this._updateGateways(gateways, initial);
+        initial = false;
+      },
+      { type: "rexense/gateways/subscribe" },
+    );
+    this._gatewayWatch = watch;
+    watch.catch((error) => {
+      if (this._gatewayWatch !== watch) return;
+      this._error = this._errorText(error);
+      this._busy = false;
+      this._render();
+    });
+  }
+
+  _stopWatchingGateways() {
+    const watch = this._gatewayWatch;
+    this._gatewayWatch = null;
+    this._started = false;
+    // The panel may have closed before HA acknowledged the subscription.
+    watch?.then((unsubscribe) => unsubscribe()).catch(() => {});
   }
 
   _errorText(error) {
@@ -129,41 +159,54 @@ class RexensePanel extends HTMLElement {
     );
   }
 
-  async _loadGateways() {
-    const generation = ++this._generation;
-    this._busy = true;
-    this._error = "";
-    this._render();
-    try {
-      const gateways = await this._hass.callWS({ type: "rexense/gateways" });
-      if (!this._connected || generation !== this._generation) return;
-      this._gateways = gateways;
-      const query = new URL(window.location.href).searchParams;
-      const requested =
-        query.get("entry_id") ||
-        query.get("config_entry") ||
-        this._route?.path?.split("/").filter(Boolean).at(-1);
-      const entry =
-        gateways.find((gateway) => gateway.entry_id === requested) ||
-        gateways.find((gateway) => gateway.entry_id === this._entryId) ||
-        gateways[0];
-      if (entry) {
-        await this._selectGateway(entry.entry_id);
-        return;
-      }
+  _updateGateways(gateways, initial) {
+    const previous = this._gateways.find(
+      (gateway) => gateway.entry_id === this._entryId,
+    );
+    this._gateways = gateways;
+    const query = new URL(window.location.href).searchParams;
+    const requested =
+      query.get("entry_id") ||
+      query.get("config_entry") ||
+      this._route?.path?.split("/").filter(Boolean).at(-1);
+    const entry =
+      gateways.find((gateway) => gateway.entry_id === (initial ? requested : this._entryId)) ||
+      gateways.find((gateway) => gateway.entry_id === this._entryId) ||
+      gateways[0];
+    if (!entry) {
+      this._generation += 1;
+      this._entryId = null;
       this._snapshot = null;
-    } catch (error) {
-      if (generation === this._generation) this._error = this._errorText(error);
-    } finally {
-      if (generation === this._generation) {
-        this._busy = false;
-        this._render();
-      }
+      this._busy = false;
+      this._error = "";
+      this._render();
+    } else if (
+      initial ||
+      entry.entry_id !== this._entryId ||
+      previous?.loaded !== entry.loaded
+    ) {
+      this._selectGateway(entry.entry_id);
+    } else if (!entry.loaded && previous?.state !== entry.state) {
+      this._render();
+    } else {
+      // Updating a different entry must not close a dialog or reset a form.
+      const picker = this._root.querySelector("#gateway-select");
+      if (picker) picker.innerHTML = this._gatewayOptions();
     }
+  }
+
+  _gatewayOptions() {
+    return this._gateways.map((gateway) => {
+      const status = gateway.state === "setup_retry" ? "retrying" : "notLoaded";
+      const label = gateway.loaded ? gateway.title : `${gateway.title} · ${this._t(status)}`;
+      return `<option value="${escape(gateway.entry_id)}" ${gateway.entry_id === this._entryId ? "selected" : ""}>${escape(label)}</option>`;
+    }).join("");
   }
 
   async _selectGateway(entryId) {
     this._entryId = entryId;
+    this._error = "";
+    this._busy = false;
     this._snapshot = null;
     this._network = null;
     this._inventory = null;
@@ -181,7 +224,11 @@ class RexensePanel extends HTMLElement {
     const url = new URL(window.location.href);
     url.searchParams.set("entry_id", entryId);
     window.history.replaceState(window.history.state, "", url);
-    await this._refresh(false);
+    if (this._gateways.find((gateway) => gateway.entry_id === entryId)?.loaded) {
+      await this._refresh(false);
+    } else {
+      this._render();
+    }
   }
 
   async _call(type, data = {}) {
@@ -189,7 +236,7 @@ class RexensePanel extends HTMLElement {
   }
 
   async _refresh(refreshInfo = true) {
-    if (!this._entryId) return this._loadGateways();
+    if (!this._gateways.find((gateway) => gateway.entry_id === this._entryId)?.loaded) return;
     const generation = ++this._generation;
     const tab = this._tab;
     this._busy = true;
@@ -418,11 +465,14 @@ class RexensePanel extends HTMLElement {
     const entry = this._gateways.find(
       (gateway) => gateway.entry_id === this._entryId,
     );
+    let status = this._busy ? "loading" : "not_ready";
+    if (entry?.state === "setup_retry") status = "waitingGateway";
+    if (entry?.state === "setup_in_progress") status = "connectingGateway";
     let content = "";
     if (!this._gateways.length) {
       content = `<section class="card empty"><h2>${t(this._busy ? "loading" : "noGateways")}</h2>${this._busy ? "" : `<p class="muted">${t("addGateway")}</p><a class="button" href="/config/integrations/dashboard">${t("back")}</a>`}</section>`;
     } else {
-      content = `<div class="gateway-bar"><div class="gateway-picker"><label for="gateway-select">${t("gateway")}</label><select id="gateway-select" ${this._applying ? "disabled" : ""}>${this._gateways.map((gateway) => `<option value="${escape(gateway.entry_id)}" ${gateway.entry_id === this._entryId ? "selected" : ""}>${escape(gateway.title)}${gateway.loaded ? "" : ` · ${t("notLoaded")}`}</option>`).join("")}</select><span id="connection-state" class="badge ${this._snapshot?.connected ? "online" : "offline"}">${t(this._snapshot?.connected ? "connected" : "offline")}</span></div><div class="actions"><button class="button" data-action="refresh" ${this._busy || this._applying ? "disabled" : ""}>↻ ${t(this._busy ? "refreshing" : "refresh")}</button>${entry ? `<a class="button" href="${escape(entry.web_url)}" target="_blank" rel="noopener noreferrer">${t("openWeb")} ↗</a>` : ""}</div></div><div class="tabs" role="tablist">${TABS.map((tab) => `<button class="tab" role="tab" id="tab-${tab}" aria-controls="tab-content" aria-selected="${tab === this._tab}" tabindex="${tab === this._tab ? 0 : -1}" data-action="tab" data-tab="${tab}">${t(tab)}</button>`).join("")}</div><section id="tab-content" role="tabpanel" aria-labelledby="tab-${this._tab}" aria-busy="${Boolean(this._busy)}">${this._snapshot ? (this._tab === "overview" ? this._overview() : this._tab === "subdevices" ? this._subdevicesView() : this._tab === "network" ? this._networkView() : this._pairingView()) : `<div class="card empty"><p>${t(this._busy ? "loading" : "notLoaded")}</p></div>`}</section>`;
+      content = `<div class="gateway-bar"><div class="gateway-picker"><label for="gateway-select">${t("gateway")}</label><select id="gateway-select" ${this._applying ? "disabled" : ""}>${this._gatewayOptions()}</select><span id="connection-state" class="badge ${this._snapshot?.connected ? "online" : "offline"}">${t(this._snapshot?.connected ? "connected" : "offline")}</span></div><div class="actions"><button class="button" data-action="refresh" ${!entry?.loaded || this._busy || this._applying ? "disabled" : ""}>↻ ${t(this._busy ? "refreshing" : "refresh")}</button>${entry ? `<a class="button" href="${escape(entry.web_url)}" target="_blank" rel="noopener noreferrer">${t("openWeb")} ↗</a>` : ""}</div></div><div class="tabs" role="tablist">${TABS.map((tab) => `<button class="tab" role="tab" id="tab-${tab}" aria-controls="tab-content" aria-selected="${tab === this._tab}" tabindex="${tab === this._tab ? 0 : -1}" data-action="tab" data-tab="${tab}">${t(tab)}</button>`).join("")}</div><section id="tab-content" role="tabpanel" aria-labelledby="tab-${this._tab}" aria-busy="${Boolean(this._busy)}">${this._snapshot ? (this._tab === "overview" ? this._overview() : this._tab === "subdevices" ? this._subdevicesView() : this._tab === "network" ? this._networkView() : this._pairingView()) : `<div class="card empty"><p>${t(status)}</p></div>`}</section>`;
     }
     this._root.innerHTML = `<header class="toolbar"><button class="menu" data-action="menu" aria-label="${t("menu")}">☰</button><img class="brand" src="${escape(brandIcon)}" alt="Rexense"><h1>Rexense · ${t("title")}</h1><a class="back" href="/config/integrations/dashboard">${t("back")}</a></header><main><div class="notice error" role="alert">${escape(this._error)}</div>${content}</main><dialog id="node-dialog" aria-labelledby="device-dialog-title"></dialog><dialog id="remove-dialog" aria-labelledby="remove-title"></dialog>`;
     this._drawGraph();

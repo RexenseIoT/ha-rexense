@@ -9,8 +9,14 @@ from aiorexense import RexenseAuthenticationError, RexenseConnectionError, Rexen
 
 from homeassistant.components import panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntry,
+    ConfigEntryChange,
+    ConfigEntryState,
+)
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN
@@ -68,25 +74,51 @@ async def _reply(
         connection.send_result(msg["id"], result)
 
 
+@callback
+def _gateways(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Describe configured gateways without reading the devices or exposing credentials."""
+    return [
+        {
+            "entry_id": entry.entry_id,
+            "title": entry.title,
+            "web_url": gateway_web_url(entry),
+            "loaded": entry.state is ConfigEntryState.LOADED,
+            "state": entry.state.value,
+        }
+        for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+    ]
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command({probatio.Required("type"): "rexense/gateways"})
 @callback
 def websocket_gateways(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """List configured gateways without exposing saved authentication fields."""
-    connection.send_result(
-        msg["id"],
-        [
-            {
-                "entry_id": entry.entry_id,
-                "title": entry.title,
-                "web_url": gateway_web_url(entry),
-                "loaded": entry.state is ConfigEntryState.LOADED,
-            }
-            for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
-        ],
+    """List configured gateways."""
+    connection.send_result(msg["id"], _gateways(hass))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {probatio.Required("type"): "rexense/gateways/subscribe"}
+)
+@callback
+def websocket_subscribe_gateways(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Send the initial list and follow HA config entry transitions, including retries."""
+
+    @callback
+    def entry_changed(_change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        if entry.domain == DOMAIN:
+            connection.send_event(msg["id"], _gateways(hass))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_CONFIG_ENTRY_CHANGED, entry_changed
     )
+    connection.send_result(msg["id"])
+    connection.send_event(msg["id"], _gateways(hass))
 
 
 @websocket_api.require_admin
@@ -245,6 +277,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     """Register shared routes once, using HA's native configuration-panel hook."""
     for handler in (
         websocket_gateways,
+        websocket_subscribe_gateways,
         websocket_gateway,
         websocket_devices,
         websocket_device_remove,
