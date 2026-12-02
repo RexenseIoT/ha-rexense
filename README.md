@@ -45,3 +45,7 @@ Run on Python 3.14.2 or newer: `python -m pip install -r requirements-test.txt`,
 Run the panel's JavaScript tests with `node --test tests/*.test.mjs` using Node.js 22 or newer.
 
 Adapted from [Core PR #188562](https://github.com/home-assistant/core/pull/188562); gateway protocol library: [aiorexense](https://github.com/RexenseIoT/aiorexense). Source is distributed under Apache-2.0; Rexense branding is not granted by the code license.
+
+## Rexense brand assets
+
+These assets identify the Rexense integration. The source-code license does not grant trademark rights.
