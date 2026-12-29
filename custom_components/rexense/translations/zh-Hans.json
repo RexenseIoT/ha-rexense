@@ -1,0 +1,64 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "该网关已配置。",
+      "reauth_successful": "认证成功。Home Assistant 正在重新连接网关。",
+      "unique_id_mismatch": "当前地址指向了另一台网关，已保存的密钥未更改。请恢复原网关的地址，再重新加载集成并重试。"
+    },
+    "error": {
+      "cannot_connect": "无法连接网关。",
+      "invalid_auth": "网关拒绝了 API 密钥。请检查密钥后重试。",
+      "unknown": "发生意外错误。",
+      "unsupported_gateway": "网关的设备模型版本需要达到 3 或更高版本。请检查 Rexense 网关是否有可用的固件更新。"
+    },
+    "step": {
+      "reauth_confirm": {
+        "data": {
+          "api_key": "API 密钥"
+        },
+        "data_description": {
+          "api_key": "如果网关已关闭认证，请留空。"
+        },
+        "description": "请输入 {name} 当前的 API 密钥。Home Assistant 将重新连接网关，并保留原有设备和实体。"
+      },
+      "user": {
+        "data": {
+          "api_key": "API 密钥",
+          "host": "主机",
+          "port": "端口",
+          "ssl": "使用安全 WebSocket 连接（WSS）",
+          "verify_ssl": "验证 TLS 证书"
+        },
+        "data_description": {
+          "api_key": "如果网关已关闭认证，请留空。",
+          "host": "网关的主机名或 IP 地址，无需填写协议或路径。",
+          "port": "网关的 WebSocket 端口，通常为 8090。",
+          "ssl": "如果网关支持安全 WebSocket 连接，请开启此项。",
+          "verify_ssl": "使用 WSS 时验证网关的证书。"
+        },
+        "description": "连接 Rexense 网关。请先在网关上完成开关配对。"
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "endpoint": {
+        "name": "开关 {endpoint}"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "无法连接网关。"
+    },
+    "command_failed": {
+      "message": "无法控制 Rexense 开关。请检查网关连接和设备的在线状态。"
+    },
+    "invalid_auth": {
+      "message": "网关拒绝了 API 密钥。"
+    },
+    "unsupported_gateway": {
+      "message": "网关的设备模型版本需要达到 3 或更高版本。请检查 Rexense 网关是否有可用的固件更新。"
+    }
+  }
+}

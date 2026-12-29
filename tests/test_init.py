@@ -1,5 +1,6 @@
 """Test gateway setup, resource ownership and unloading."""
 
+from collections.abc import Iterable
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,13 +13,13 @@ from aiorexense import (
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.rexense.const import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .conftest import ADDRESS, GATEWAY_ID, MAC
+from .conftest import ADDRESS, GATEWAY_ID, MAC, notify_gateway
 
 ENTITY_ID = "switch.tl0001_switch_1"
 
@@ -94,6 +95,77 @@ async def test_setup_errors(
     assert mock_config_entry.state is state
     assert not hass.states.async_entity_ids("switch")
     mock_gateway.subscribe.assert_not_called()
+    assert any(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})) is (
+        exception is RexenseAuthenticationError
+    )
+
+
+async def test_reauth_during_platform_setup(
+    hass: HomeAssistant, mock_gateway: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """A rejected reconnect can arrive before HA finishes loading the switches."""
+    mock_config_entry.add_to_hass(hass)
+    forward = hass.config_entries.async_forward_entry_setups
+
+    async def reject_while_loading(
+        entry: ConfigEntry, platforms: Iterable[str]
+    ) -> None:
+        assert entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+        mock_gateway.connected = False
+        mock_gateway.last_error = RexenseAuthenticationError()
+        notify_gateway(mock_gateway)
+        await forward(entry, platforms)
+
+    with patch.object(
+        hass.config_entries, "async_forward_entry_setups", reject_while_loading
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    (flow,) = mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})
+    assert flow["step_id"] == "reauth_confirm"
+
+
+async def test_reauth_on_reconnect(
+    hass: HomeAssistant, mock_gateway: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Only a rejected key requires intervention, once per affected entry."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_gateway.connected = False
+    mock_gateway.last_error = RexenseConnectionError()
+    notify_gateway(mock_gateway)
+    await hass.async_block_till_done()
+    assert not any(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+    mock_gateway.last_error = RexenseAuthenticationError()
+    notify_gateway(mock_gateway)
+    notify_gateway(mock_gateway)
+    await hass.async_block_till_done()
+    (flow,) = mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})
+    assert flow["step_id"] == "reauth_confirm"
+
+    hass.config_entries.flow.async_abort(flow["flow_id"])
+    mock_gateway.async_stop.side_effect = lambda: notify_gateway(mock_gateway)
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert not any(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+async def test_reauth_on_inventory_refresh(
+    hass: HomeAssistant, mock_gateway: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Refreshing inventory can also be the first sign of an expired key."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_gateway.async_refresh_inventory.side_effect = RexenseAuthenticationError
+    with pytest.raises(RexenseAuthenticationError):
+        await mock_config_entry.runtime_data.async_refresh_inventory()
+    await hass.async_block_till_done()
+    (flow,) = mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})
+    assert flow["step_id"] == "reauth_confirm"
+    mock_gateway.async_refresh_inventory.assert_awaited_once()
 
 
 async def test_platform_setup_failure_closes_gateway(

@@ -15,7 +15,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.frontend import DATA_PANELS
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -27,6 +27,39 @@ async def setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_reauth_notifies_open_panel(
+    hass: HomeAssistant,
+    mock_gateway: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """A live entry can need reauthentication without changing its loaded state."""
+    await setup(hass, mock_config_entry)
+    ws = await hass_ws_client(hass)
+    await ws.send_json_auto_id({"type": "rexense/gateways/subscribe"})
+    assert (await ws.receive_json())["success"]
+    assert not (await ws.receive_json())["event"][0]["reauth_required"]
+    mock_config_entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    event = (await ws.receive_json())["event"][0]
+    assert event["loaded"] and event["reauth_required"]
+    (flow,) = mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})
+    hass.config_entries.flow.async_abort(flow["flow_id"])
+    assert not (await ws.receive_json())["event"][0]["reauth_required"]
+
+    mock_gateway.async_start.side_effect = RexenseAuthenticationError
+    assert not await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await ws.send_json_auto_id({"type": "rexense/gateways"})
+    async with asyncio.timeout(5):
+        while (message := await ws.receive_json())["type"] == "event":
+            pass
+    gateway = message["result"][0]
+    assert gateway["state"] == "setup_error"
+    assert gateway["reauth_required"]
+    assert "api_key" not in gateway
 
 
 async def test_offline_start_recovers_original_switch_and_notifies_open_panel(
@@ -115,6 +148,7 @@ async def test_sidebar_and_assets(
             "title": "Rexense RG5100",
             "web_url": "http://192.0.2.1:8090",
             "loaded": True,
+            "reauth_required": False,
             "state": "loaded",
         }
     ]
@@ -308,6 +342,10 @@ async def test_management_error_is_reported_without_retry(
     assert response["error"]["code"] == code
     mock_gateway.client.async_request.assert_awaited_once_with(
         "gateway.permit_join.set", {"type": "idle"}
+    )
+    await hass.async_block_till_done()
+    assert any(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})) is (
+        code == "auth_failed"
     )
 
 

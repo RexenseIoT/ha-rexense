@@ -90,6 +90,7 @@ const messages = {
     yes: "Yes",
     no: "No",
     notLoaded: "Integration is not loaded",
+    authRequired: "Authentication required",
     retrying: "Retrying",
     waitingGateway: "Waiting for the gateway. Home Assistant will retry automatically and update this page when it connects.",
     connectingGateway: "Connecting to the gateway…",
@@ -209,7 +210,7 @@ const messages = {
     cannot_connect:
       "Cannot reach the gateway. Refresh to confirm its current state.",
     auth_failed:
-      "Gateway authentication failed. Use a valid API key to add the gateway again in Devices & services.",
+      "The gateway rejected the API key. Open Devices & services, select Reconfigure for this Rexense gateway and enter the current key.",
     unauthorized: "An administrator account is required.",
     not_found: "This gateway is no longer configured.",
     not_ready:
@@ -309,6 +310,7 @@ const messages = {
     yes: "是",
     no: "否",
     notLoaded: "集成未加载",
+    authRequired: "需要重新认证",
     retrying: "等待重试",
     waitingGateway: "正在等待网关。Home Assistant 会自动重试，连接成功后本页会自动更新。",
     connectingGateway: "正在连接网关…",
@@ -420,7 +422,7 @@ const messages = {
     applying: "正在应用…",
     error: "请求失败，请刷新确认网关当前状态。",
     cannot_connect: "无法连接网关，请刷新确认当前状态。",
-    auth_failed: "网关认证失败，请在“设备与服务”中使用有效的 API Key 重新添加网关。",
+    auth_failed: "网关拒绝了 API 密钥。请打开“设备与服务”，找到对应的 Rexense 网关，选择“重新配置”并输入当前密钥。",
     unauthorized: "此操作需要管理员账户。",
     not_found: "此网关配置已被移除。",
     not_ready: "网关集成未加载，请在“设备与服务”中检查状态。",

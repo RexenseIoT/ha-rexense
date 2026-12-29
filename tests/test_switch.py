@@ -13,6 +13,7 @@ from aiorexense import (
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_TURN_OFF,
@@ -115,7 +116,10 @@ async def test_connection_and_endpoint_availability(
     ],
 )
 async def test_control_error(
-    hass: HomeAssistant, mock_gateway: MagicMock, exception: Exception
+    hass: HomeAssistant,
+    mock_gateway: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    exception: Exception,
 ) -> None:
     """Surface a translated action error and do not retry a write."""
     mock_gateway.async_execute.side_effect = exception
@@ -125,6 +129,10 @@ async def test_control_error(
         )
     mock_gateway.async_execute.assert_awaited_once()
     assert hass.states.get(ENTITY_ID).state == STATE_ON
+    await hass.async_block_till_done()
+    assert any(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})) is (
+        isinstance(exception, RexenseAuthenticationError)
+    )
 
 
 @pytest.mark.parametrize(

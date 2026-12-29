@@ -4,6 +4,7 @@ import { deviceState, filterDevices } from "./devices.js";
 
 const brandIcon = new URL("../brand/icon.png", import.meta.url).href;
 const TABS = ["overview", "subdevices", "network", "pairing"];
+const canManage = (gateway) => gateway?.loaded && !gateway.reauth_required;
 const valueText = (value) =>
   value === undefined || value === null || value === "" ? "—" : String(value);
 
@@ -183,7 +184,8 @@ class RexensePanel extends HTMLElement {
     } else if (
       initial ||
       entry.entry_id !== this._entryId ||
-      previous?.loaded !== entry.loaded
+      previous?.loaded !== entry.loaded ||
+      previous?.reauth_required !== entry.reauth_required
     ) {
       this._selectGateway(entry.entry_id);
     } else if (!entry.loaded && previous?.state !== entry.state) {
@@ -197,8 +199,10 @@ class RexensePanel extends HTMLElement {
 
   _gatewayOptions() {
     return this._gateways.map((gateway) => {
-      const status = gateway.state === "setup_retry" ? "retrying" : "notLoaded";
-      const label = gateway.loaded ? gateway.title : `${gateway.title} · ${this._t(status)}`;
+      const status = gateway.reauth_required
+        ? "authRequired"
+        : gateway.state === "setup_retry" ? "retrying" : "notLoaded";
+      const label = canManage(gateway) ? gateway.title : `${gateway.title} · ${this._t(status)}`;
       return `<option value="${escape(gateway.entry_id)}" ${gateway.entry_id === this._entryId ? "selected" : ""}>${escape(label)}</option>`;
     }).join("");
   }
@@ -207,6 +211,7 @@ class RexensePanel extends HTMLElement {
     this._entryId = entryId;
     this._error = "";
     this._busy = false;
+    this._applying = false;
     this._snapshot = null;
     this._network = null;
     this._inventory = null;
@@ -224,7 +229,7 @@ class RexensePanel extends HTMLElement {
     const url = new URL(window.location.href);
     url.searchParams.set("entry_id", entryId);
     window.history.replaceState(window.history.state, "", url);
-    if (this._gateways.find((gateway) => gateway.entry_id === entryId)?.loaded) {
+    if (canManage(this._gateways.find((gateway) => gateway.entry_id === entryId))) {
       await this._refresh(false);
     } else {
       this._render();
@@ -236,7 +241,8 @@ class RexensePanel extends HTMLElement {
   }
 
   async _refresh(refreshInfo = true) {
-    if (!this._gateways.find((gateway) => gateway.entry_id === this._entryId)?.loaded) return;
+    const entry = this._gateways.find((gateway) => gateway.entry_id === this._entryId);
+    if (!canManage(entry)) return;
     const generation = ++this._generation;
     const tab = this._tab;
     this._busy = true;
@@ -468,13 +474,20 @@ class RexensePanel extends HTMLElement {
     let status = this._busy ? "loading" : "not_ready";
     if (entry?.state === "setup_retry") status = "waitingGateway";
     if (entry?.state === "setup_in_progress") status = "connectingGateway";
+    if (entry?.reauth_required) status = "auth_failed";
+    const backUrl = entry?.reauth_required
+      ? "/config/integrations/integration/rexense"
+      : "/config/integrations/dashboard";
+    const connectionState = entry?.reauth_required
+      ? "authRequired"
+      : this._snapshot?.connected ? "connected" : "offline";
     let content = "";
     if (!this._gateways.length) {
       content = `<section class="card empty"><h2>${t(this._busy ? "loading" : "noGateways")}</h2>${this._busy ? "" : `<p class="muted">${t("addGateway")}</p><a class="button" href="/config/integrations/dashboard">${t("back")}</a>`}</section>`;
     } else {
-      content = `<div class="gateway-bar"><div class="gateway-picker"><label for="gateway-select">${t("gateway")}</label><select id="gateway-select" ${this._applying ? "disabled" : ""}>${this._gatewayOptions()}</select><span id="connection-state" class="badge ${this._snapshot?.connected ? "online" : "offline"}">${t(this._snapshot?.connected ? "connected" : "offline")}</span></div><div class="actions"><button class="button" data-action="refresh" ${!entry?.loaded || this._busy || this._applying ? "disabled" : ""}>↻ ${t(this._busy ? "refreshing" : "refresh")}</button>${entry ? `<a class="button" href="${escape(entry.web_url)}" target="_blank" rel="noopener noreferrer">${t("openWeb")} ↗</a>` : ""}</div></div><div class="tabs" role="tablist">${TABS.map((tab) => `<button class="tab" role="tab" id="tab-${tab}" aria-controls="tab-content" aria-selected="${tab === this._tab}" tabindex="${tab === this._tab ? 0 : -1}" data-action="tab" data-tab="${tab}">${t(tab)}</button>`).join("")}</div><section id="tab-content" role="tabpanel" aria-labelledby="tab-${this._tab}" aria-busy="${Boolean(this._busy)}">${this._snapshot ? (this._tab === "overview" ? this._overview() : this._tab === "subdevices" ? this._subdevicesView() : this._tab === "network" ? this._networkView() : this._pairingView()) : `<div class="card empty"><p>${t(status)}</p></div>`}</section>`;
+      content = `<div class="gateway-bar"><div class="gateway-picker"><label for="gateway-select">${t("gateway")}</label><select id="gateway-select" ${this._applying ? "disabled" : ""}>${this._gatewayOptions()}</select><span id="connection-state" class="badge ${this._snapshot?.connected ? "online" : "offline"}">${t(connectionState)}</span></div><div class="actions"><button class="button" data-action="refresh" ${!canManage(entry) || this._busy || this._applying ? "disabled" : ""}>↻ ${t(this._busy ? "refreshing" : "refresh")}</button>${entry ? `<a class="button" href="${escape(entry.web_url)}" target="_blank" rel="noopener noreferrer">${t("openWeb")} ↗</a>` : ""}</div></div><div class="tabs" role="tablist">${TABS.map((tab) => `<button class="tab" role="tab" id="tab-${tab}" aria-controls="tab-content" aria-selected="${tab === this._tab}" tabindex="${tab === this._tab ? 0 : -1}" data-action="tab" data-tab="${tab}">${t(tab)}</button>`).join("")}</div><section id="tab-content" role="tabpanel" aria-labelledby="tab-${this._tab}" aria-busy="${Boolean(this._busy)}">${this._snapshot ? (this._tab === "overview" ? this._overview() : this._tab === "subdevices" ? this._subdevicesView() : this._tab === "network" ? this._networkView() : this._pairingView()) : `<div class="card empty"><p>${t(status)}</p></div>`}</section>`;
     }
-    this._root.innerHTML = `<header class="toolbar"><button class="menu" data-action="menu" aria-label="${t("menu")}">☰</button><img class="brand" src="${escape(brandIcon)}" alt="Rexense"><h1>Rexense · ${t("title")}</h1><a class="back" href="/config/integrations/dashboard">${t("back")}</a></header><main><div class="notice error" role="alert">${escape(this._error)}</div>${content}</main><dialog id="node-dialog" aria-labelledby="device-dialog-title"></dialog><dialog id="remove-dialog" aria-labelledby="remove-title"></dialog>`;
+    this._root.innerHTML = `<header class="toolbar"><button class="menu" data-action="menu" aria-label="${t("menu")}">☰</button><img class="brand" src="${escape(brandIcon)}" alt="Rexense"><h1>Rexense · ${t("title")}</h1><a class="back" href="${backUrl}">${t("back")}</a></header><main><div class="notice error" role="alert">${escape(this._error)}</div>${content}</main><dialog id="node-dialog" aria-labelledby="device-dialog-title"></dialog><dialog id="remove-dialog" aria-labelledby="remove-title"></dialog>`;
     this._drawGraph();
     this._renderPairingStatus();
     this._renderDeviceResults();

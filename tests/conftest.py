@@ -39,10 +39,10 @@ CONNECTION = {
 def mock_client() -> Generator[MagicMock]:
     """Mock the SDK's short-lived connection test."""
     with patch(
-        "custom_components.rexense.config_flow.RexenseClient", autospec=True
+        "custom_components.rexense.config_flow.RexenseGateway", autospec=True
     ) as factory:
         client = factory.return_value
-        client.async_connect.return_value = deepcopy(INFO)
+        client.gateway = deepcopy(INFO)
         yield client
 
 
@@ -77,6 +77,7 @@ def mock_gateway(endpoint: Endpoint) -> Generator[MagicMock]:
     with patch("custom_components.rexense.RexenseGateway", autospec=True) as factory:
         gateway = factory.return_value
         gateway.connected = True
+        gateway.last_error = None
         gateway.unique_id = GATEWAY_ID
         gateway.gateway = deepcopy(INFO)
         gateway.endpoints = {ADDRESS: endpoint}

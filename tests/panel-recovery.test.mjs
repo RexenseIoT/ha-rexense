@@ -21,6 +21,53 @@ globalThis.window = {
 };
 await import("../custom_components/rexense/frontend/panel.js");
 
+test("a rejected key points to the affected gateway's HA reconfiguration flow", async () => {
+  const Panel = customElements.get("rexense-panel");
+  const panel = new Panel();
+  panel._updateEntityStates = () => {};
+  let publish;
+  panel.hass = {
+    language: "zh-Hans",
+    connection: {
+      async subscribeMessage(notify) {
+        publish = notify;
+        return () => {};
+      },
+    },
+    async callWS() {
+      return { title: "RG5100", connected: true };
+    },
+  };
+  panel.connectedCallback();
+  const gateway = {
+    entry_id: "one", title: "RG5100", state: "setup_error",
+    loaded: false, reauth_required: true,
+  };
+  publish([gateway]);
+  await settle();
+  assert.match(panel._root.innerHTML, /重新配置/);
+  assert.match(panel._root.innerHTML, /href="\/config\/integrations\/integration\/rexense"/);
+  assert.doesNotMatch(panel._root.innerHTML, /网关集成未加载|重新添加网关/);
+
+  const loaded = { ...gateway, state: "loaded", loaded: true, reauth_required: false };
+  panel._overview = () => "Connected";
+  publish([loaded]);
+  await settle();
+  assert.doesNotMatch(panel._root.innerHTML, /重新配置/);
+  assert.match(panel._root.innerHTML, /badge online/);
+  publish([{ ...loaded, reauth_required: true }]);
+  await settle();
+  assert.match(panel._root.innerHTML, /重新配置/);
+  assert.doesNotMatch(panel._root.innerHTML, /badge online/);
+  assert.equal(panel._snapshot, null);
+  assert.match(panel._root.innerHTML, /data-action="refresh" disabled/);
+  publish([loaded]);
+  await settle();
+  assert.doesNotMatch(panel._root.innerHTML, /重新配置/);
+  assert.match(panel._root.innerHTML, /badge online/);
+  panel.disconnectedCallback();
+});
+
 test("an open panel recovers the selected gateway after an offline HA start", async () => {
   const Panel = customElements.get("rexense-panel");
   const panel = new Panel();

@@ -56,7 +56,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: RexenseConfigEntry) -> N
     try:
         await gateway.async_start()
     except RexenseAuthenticationError as err:
-        raise ConfigEntryAuthFailed from err
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="invalid_auth"
+        ) from err
     except UnsupportedTaxonomyError as err:
         raise ConfigEntryError(
             translation_domain=DOMAIN, translation_key="unsupported_gateway"

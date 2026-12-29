@@ -2,7 +2,7 @@
 
 from typing import Any, override
 
-from aiorexense import Endpoint, RexenseError, RexenseGateway
+from aiorexense import Endpoint, RexenseError
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant, callback
@@ -11,7 +11,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN, MANUFACTURER
-from .runtime import RexenseConfigEntry
+from .runtime import RexenseConfigEntry, RexenseData
 
 PARALLEL_UPDATES = 0
 
@@ -39,10 +39,7 @@ async def async_setup_entry(
         ]
         if new:
             known.update(endpoint.addr for endpoint in new)
-            async_add_entities(
-                RexenseSwitch(gateway, endpoint, entry.runtime_data.gateway_device_id)
-                for endpoint in new
-            )
+            async_add_entities(RexenseSwitch(entry.runtime_data, ep) for ep in new)
 
     entry.async_on_unload(gateway.subscribe(async_add_new_switches))
     async_add_new_switches()
@@ -55,11 +52,10 @@ class RexenseSwitch(SwitchEntity):
     _attr_should_poll = False
     _attr_translation_key = "endpoint"
 
-    def __init__(
-        self, gateway: RexenseGateway, endpoint: Endpoint, gateway_device_id: str
-    ) -> None:
+    def __init__(self, runtime: RexenseData, endpoint: Endpoint) -> None:
         """Initialize the endpoint's stable identity and device information."""
-        self._gateway = gateway
+        self._runtime = runtime
+        self._gateway = gateway = runtime.gateway
         self._address = endpoint.addr
         self._attr_unique_id = f"{gateway.unique_id}_{endpoint.addr}_on"
         self._attr_translation_placeholders = {
@@ -70,7 +66,7 @@ class RexenseSwitch(SwitchEntity):
         node = endpoint.node
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{gateway.unique_id}_{endpoint.mac}")},
-            via_device_id=gateway_device_id,
+            via_device_id=runtime.gateway_device_id,
             name=node.get("model_id") or endpoint.mac,
             manufacturer=node.get("mfg_name") or MANUFACTURER,
             model=node.get("model_id"),
@@ -105,7 +101,8 @@ class RexenseSwitch(SwitchEntity):
     async def _async_set(self, value: bool) -> None:
         """Map a library failure to a Home Assistant action error."""
         try:
-            await self._gateway.async_execute(self._address, {"on": value})
+            with self._runtime.handle_auth_errors():
+                await self._gateway.async_execute(self._address, {"on": value})
         except RexenseError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="command_failed"

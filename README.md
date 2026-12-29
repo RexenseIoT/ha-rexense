@@ -13,6 +13,12 @@ After a release is available, use **Settings → Marketplace** (or HACS) to add 
 
 Pair the switch in the gateway before setup. Enter the gateway hostname or IP (not a URL), WebSocket port (default 8090), and an API key if required. Enable WSS when the gateway supports it; leave TLS certificate verification enabled for WSS unless your administrator has explicitly accepted the risk of disabling it.
 
+## Update a rejected API key
+
+If the gateway rejects its API key, open **Settings → Devices & services → Rexense** and choose **Reconfigure** under **Attention required** for that gateway. Enter the current API key, or leave it empty if you disabled gateway authentication. Home Assistant verifies the gateway identity and access to its devices before saving the key and reconnecting. You keep the same devices, entities and automation references.
+
+If the key is rejected again, check it and retry in the same form. If the gateway identity has changed, restore the original gateway at the configured address and reload the integration to try again. The saved key stays unchanged in both cases.
+
 ## Rexense sidebar
 
 After adding the first gateway, open **Rexense** in the Home Assistant sidebar as an administrator. You can also open the management panel from the Rexense integration under **Settings → Devices & services**. Select a gateway at the top when more than one is configured.
@@ -32,9 +38,11 @@ If Home Assistant starts while a configured gateway is offline, leave the entry 
 
 如果 HA 启动时网关离线，面板会显示“正在等待网关”。网关上电后，等 HA 下一次自动重试成功，原有开关和已打开的管理页就会恢复。离线时间较长时，自动重试的间隔也会变长。
 
+如果网关拒绝了 API 密钥，请在 **设置 → 设备与服务 → Rexense** 中找到标有“需要注意”的网关，选择 **重新配置** 并输入当前密钥。如果网关已关闭认证，请留空提交。HA 会核对网关身份和设备读取权限，验证通过后自动重连，原设备、实体和自动化引用都会保留。密钥有误时可以直接重试。如果提示网关身份不符，请恢复原网关的地址，再重新加载集成并重试。验证失败时原密钥保持不变。
+
 ## What to expect
 
-State comes from the gateway, not the command reply. If state has not been reported it is unknown; while disconnected a switch is unavailable. The client reconnects without automatically replaying earlier control commands. To change the address or credentials, remove and re-add the integration; removal does not unpair devices or revoke the API key.
+State comes from the gateway. A switch has an unknown state until the gateway reports it and becomes unavailable while disconnected. Reconnecting does not replay earlier control commands. To change the gateway address, remove and re-add the integration. Removal leaves devices paired and the gateway API key valid.
 
 If upgrading from an older Rexense custom build, back up first and test on a copy: older builds can use different entity IDs, configuration fields or platforms. This version does not migrate those builds.
 

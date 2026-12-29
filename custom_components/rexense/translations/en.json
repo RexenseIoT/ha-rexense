@@ -1,15 +1,26 @@
 {
   "config": {
     "abort": {
-      "already_configured": "Device is already configured"
+      "already_configured": "Device is already configured",
+      "reauth_successful": "The API key was verified. Home Assistant is reconnecting to your gateway.",
+      "unique_id_mismatch": "This address points to a different gateway. The saved key has not changed. Restore the original gateway at this address and reload the integration to try again."
     },
     "error": {
       "cannot_connect": "Failed to connect",
-      "invalid_auth": "Invalid authentication",
+      "invalid_auth": "The gateway rejected the API key. Check the key and try again.",
       "unknown": "Unexpected error",
       "unsupported_gateway": "The gateway requires device model version 3 or later. Check for a firmware update from Rexense."
     },
     "step": {
+      "reauth_confirm": {
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Leave empty if gateway authentication is disabled."
+        },
+        "description": "Enter the current API key for {name}. Home Assistant will reconnect to the gateway and keep your existing devices and entities."
+      },
       "user": {
         "data": {
           "api_key": "API key",
@@ -42,6 +53,9 @@
     },
     "command_failed": {
       "message": "Unable to control the Rexense switch. Check the gateway connection and the device's availability."
+    },
+    "invalid_auth": {
+      "message": "The gateway rejected the API key."
     },
     "unsupported_gateway": {
       "message": "The gateway requires device model version 3 or later. Check for a firmware update from Rexense."

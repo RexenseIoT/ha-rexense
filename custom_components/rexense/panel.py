@@ -11,6 +11,7 @@ from homeassistant.components import panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
+    SOURCE_REAUTH,
     ConfigEntry,
     ConfigEntryChange,
     ConfigEntryState,
@@ -83,6 +84,7 @@ def _gateways(hass: HomeAssistant) -> list[dict[str, Any]]:
             "title": entry.title,
             "web_url": gateway_web_url(entry),
             "loaded": entry.state is ConfigEntryState.LOADED,
+            "reauth_required": any(entry.async_get_active_flows(hass, {SOURCE_REAUTH})),
             "state": entry.state.value,
         }
         for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
@@ -107,18 +109,38 @@ def websocket_gateways(
 def websocket_subscribe_gateways(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Send the initial list and follow HA config entry transitions, including retries."""
+    """Follow config entry transitions and reauth flows on loaded gateways."""
+    gateways = _gateways(hass)
+
+    @callback
+    def send_changes() -> None:
+        nonlocal gateways
+        if (updated := _gateways(hass)) != gateways:
+            gateways = updated
+            connection.send_event(msg["id"], gateways)
 
     @callback
     def entry_changed(_change: ConfigEntryChange, entry: ConfigEntry) -> None:
         if entry.domain == DOMAIN:
-            connection.send_event(msg["id"], _gateways(hass))
+            send_changes()
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+    @callback
+    def flow_changed(_change: str, _flow_id: str) -> None:
+        send_changes()
+
+    unsubscribe_entries = async_dispatcher_connect(
         hass, SIGNAL_CONFIG_ENTRY_CHANGED, entry_changed
     )
+    unsubscribe_flows = hass.config_entries.flow.async_subscribe_flow(flow_changed)
+
+    @callback
+    def unsubscribe() -> None:
+        unsubscribe_entries()
+        unsubscribe_flows()
+
+    connection.subscriptions[msg["id"]] = unsubscribe
     connection.send_result(msg["id"])
-    connection.send_event(msg["id"], _gateways(hass))
+    connection.send_event(msg["id"], gateways)
 
 
 @websocket_api.require_admin
